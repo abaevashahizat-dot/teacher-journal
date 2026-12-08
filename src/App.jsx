@@ -1,100 +1,74 @@
-import React, { useState, useEffect, useMemo } from 'react';
+﻿import React, { useState, useEffect, useMemo } from 'react';
+import mammoth from 'mammoth';
+import { supabase } from './supabaseClient';
 import { 
   BookOpen, Plus, Trash2, CheckCircle2, Clock, 
-  Download, Layers, AlertCircle, Filter, 
-  LogOut, User, Lock, UserPlus, LogIn, Users,
-  GraduationCap, ClipboardList, FileSpreadsheet
+  Download, AlertCircle, LogOut, User, Lock, 
+  UserPlus, LogIn, GraduationCap, FileUp, Loader2
 } from 'lucide-react';
 
-const DEFAULT_SUBJECTS = [
-  {
-    id: 'subj-1',
-    name: 'Бағдарламалық жасақтаманы жобалау және әзірлеу',
-    course: '3 курс',
-    group: 'ПО-32',
-    hasSubgroups: true,
-    totalLectures: 20,
-    totalLabs: 30,
-  }
-];
-
 export default function App() {
-  const [users, setUsers] = useState(() => {
-    const saved = localStorage.getItem('tj_users');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [currentUser, setCurrentUser] = useState(() => {
-    const saved = localStorage.getItem('tj_current_user');
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [session, setSession] = useState(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
 
   const [authMode, setAuthMode] = useState('login');
-  const [authForm, setAuthForm] = useState({ fullName: '', login: '', password: '' });
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
+  const [submittingAuth, setSubmittingAuth] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem('tj_users', JSON.stringify(users));
-  }, [users]);
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setLoadingAuth(false);
+    });
 
-  useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem('tj_current_user', JSON.stringify(currentUser));
-    } else {
-      localStorage.removeItem('tj_current_user');
-    }
-  }, [currentUser]);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
 
-  const handleAuthSubmit = (e) => {
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setSubmittingAuth(true);
 
-    const cleanLogin = authForm.login.trim().toLowerCase();
-    const cleanPassword = authForm.password.trim();
-
-    if (!cleanLogin || !cleanPassword) {
-      setAuthError('Заполните логин и пароль');
-      return;
-    }
-
-    if (authMode === 'register') {
-      if (!authForm.fullName.trim()) {
-        setAuthError('Укажите ваше ФИО');
-        return;
+    try {
+      if (authMode === 'register') {
+        const { error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password: password.trim(),
+          options: {
+            data: { full_name: fullName.trim() || 'Преподаватель' }
+          }
+        });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password: password.trim(),
+        });
+        if (error) throw error;
       }
-      if (users.some(u => u.login === cleanLogin)) {
-        setAuthError('Пользователь с таким логином уже существует');
-        return;
-      }
-
-      const newUser = {
-        id: `user-${Date.now()}`,
-        fullName: authForm.fullName.trim(),
-        login: cleanLogin,
-        password: cleanPassword,
-      };
-
-      setUsers([...users, newUser]);
-      localStorage.setItem(`tj_subjects_${newUser.id}`, JSON.stringify(DEFAULT_SUBJECTS));
-      localStorage.setItem(`tj_logs_${newUser.id}`, JSON.stringify([]));
-      localStorage.setItem(`tj_students_${newUser.id}`, JSON.stringify([]));
-      localStorage.setItem(`tj_tasks_${newUser.id}`, JSON.stringify([]));
-      localStorage.setItem(`tj_grades_${newUser.id}`, JSON.stringify({}));
-      
-      setCurrentUser(newUser);
-      setAuthForm({ fullName: '', login: '', password: '' });
-    } else {
-      const found = users.find(u => u.login === cleanLogin && u.password === cleanPassword);
-      if (!found) {
-        setAuthError('Неверный логин или пароль');
-        return;
-      }
-      setCurrentUser(found);
-      setAuthForm({ fullName: '', login: '', password: '' });
+    } catch (err) {
+      setAuthError(err.message || 'Ошибка авторизации');
+    } finally {
+      setSubmittingAuth(false);
     }
   };
 
-  if (!currentUser) {
+  if (loadingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100">
+        <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+      </div>
+    );
+  }
+
+  if (!session) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl shadow-lg border border-slate-200 max-w-md w-full p-8">
@@ -104,9 +78,7 @@ export default function App() {
             </div>
             <h1 className="text-2xl font-bold text-slate-900">Журнал преподавателя</h1>
             <p className="text-sm text-slate-500 mt-1">
-              {authMode === 'login' 
-                ? 'Войдите в аккаунт для учета часов, подгрупп и оценок' 
-                : 'Создайте учетную запись для сохранения вашего РУП'}
+              Облачный учет пар, подгрупп и оценок (ПК + телефон)
             </p>
           </div>
 
@@ -115,7 +87,7 @@ export default function App() {
               type="button"
               onClick={() => { setAuthMode('login'); setAuthError(''); }}
               className={`py-2 text-sm font-medium rounded-lg transition ${
-                authMode === 'login' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                authMode === 'login' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'
               }`}
             >
               Вход
@@ -124,7 +96,7 @@ export default function App() {
               type="button"
               onClick={() => { setAuthMode('register'); setAuthError(''); }}
               className={`py-2 text-sm font-medium rounded-lg transition ${
-                authMode === 'register' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                authMode === 'register' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'
               }`}
             >
               Регистрация
@@ -146,9 +118,9 @@ export default function App() {
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   <input
                     type="text"
-                    placeholder="Например: Абаева Ш.Т."
-                    value={authForm.fullName}
-                    onChange={(e) => setAuthForm({ ...authForm, fullName: e.target.value })}
+                    placeholder="Абаева Ш.Т."
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
                     required
                   />
@@ -157,14 +129,14 @@ export default function App() {
             )}
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Логин или Email</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
               <div className="relative">
                 <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
-                  type="text"
-                  placeholder="Введите логин"
-                  value={authForm.login}
-                  onChange={(e) => setAuthForm({ ...authForm, login: e.target.value })}
+                  type="email"
+                  placeholder="teacher@college.kz"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
                   required
                 />
@@ -172,14 +144,15 @@ export default function App() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Пароль</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Пароль (минимум 6 символов)</label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
                   type="password"
+                  minLength={6}
                   placeholder="••••••••"
-                  value={authForm.password}
-                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
                   required
                 />
@@ -188,12 +161,11 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 rounded-xl text-sm shadow-sm transition flex items-center justify-center gap-2 mt-2"
+              disabled={submittingAuth}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 rounded-xl text-sm shadow-sm transition flex items-center justify-center gap-2"
             >
-              {authMode === 'login' ? (
-                <><LogIn className="w-4 h-4" /> Войти в кабинет</>
-              ) : (
-                <><UserPlus className="w-4 h-4" /> Создать аккаунт</>
+              {submittingAuth ? <Loader2 className="w-4 h-4 animate-spin" /> : (
+                authMode === 'login' ? <><LogIn className="w-4 h-4" /> Войти</> : <><UserPlus className="w-4 h-4" /> Создать аккаунт</>
               )}
             </button>
           </form>
@@ -202,73 +174,75 @@ export default function App() {
     );
   }
 
-  return <TeacherDashboard user={currentUser} onLogout={() => setCurrentUser(null)} />;
+  return <TeacherDashboard session={session} />;
 }
 
-function TeacherDashboard({ user, onLogout }) {
-  const subjectsKey = `tj_subjects_${user.id}`;
-  const logsKey = `tj_logs_${user.id}`;
-  const studentsKey = `tj_students_${user.id}`;
-  const tasksKey = `tj_tasks_${user.id}`;
-  const gradesKey = `tj_grades_${user.id}`;
+function TeacherDashboard({ session }) {
+  const user = session.user;
+  const teacherName = user.user_metadata?.full_name || user.email;
 
-  // Навигация между разделами
-  const [activeTab, setActiveTab] = useState('hours'); // 'hours' | 'grades'
+  const [activeTab, setActiveTab] = useState('hours');
+  const [loadingData, setLoadingData] = useState(true);
 
-  // Данные РУП и часов
-  const [subjects, setSubjects] = useState(() => {
-    const saved = localStorage.getItem(subjectsKey);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [subjects, setSubjects] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [students, setStudents] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [gradesMap, setGradesMap] = useState({});
 
-  const [logs, setLogs] = useState(() => {
-    const saved = localStorage.getItem(logsKey);
-    return saved ? JSON.parse(saved) : [];
-  });
+  useEffect(() => {
+    fetchAllData();
+  }, []);
 
-  // Данные студентов и оценок
-  const [students, setStudents] = useState(() => {
-    const saved = localStorage.getItem(studentsKey);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const fetchAllData = async () => {
+    setLoadingData(true);
+    const [subjRes, logsRes, studRes, taskRes, gradRes] = await Promise.all([
+      supabase.from('subjects').select('*').order('created_at', { ascending: true }),
+      supabase.from('lesson_logs').select('*').order('lesson_date', { ascending: false }).order('created_at', { ascending: false }),
+      supabase.from('students').select('*').order('full_name', { ascending: true }),
+      supabase.from('tasks').select('*').order('created_at', { ascending: true }),
+      supabase.from('grades').select('*')
+    ]);
 
-  const [tasks, setTasks] = useState(() => {
-    const saved = localStorage.getItem(tasksKey);
-    return saved ? JSON.parse(saved) : [];
-  });
+    if (subjRes.data) {
+      setSubjects(subjRes.data);
+      if (subjRes.data.length > 0) {
+        setSelectedSubjectId(prev => prev || subjRes.data[0].id);
+        setGradeSubjectId(prev => prev || subjRes.data[0].id);
+      }
+    }
+    if (logsRes.data) setLogs(logsRes.data);
+    if (studRes.data) setStudents(studRes.data);
+    if (taskRes.data) setTasks(taskRes.data);
+    if (gradRes.data) {
+      const map = {};
+      gradRes.data.forEach(g => {
+        if (!map[g.subject_id]) map[g.subject_id] = {};
+        if (!map[g.subject_id][g.student_id]) map[g.subject_id][g.student_id] = {};
+        map[g.subject_id][g.student_id][g.task_id] = g.value;
+      });
+      setGradesMap(map);
+    }
+    setLoadingData(false);
+  };
 
-  // Формат grades: { [subjectId]: { [studentId]: { [taskId]: "95" } } }
-  const [grades, setGrades] = useState(() => {
-    const saved = localStorage.getItem(gradesKey);
-    return saved ? JSON.parse(saved) : {};
-  });
-
-  // Сохранение в localStorage
-  useEffect(() => localStorage.setItem(subjectsKey, JSON.stringify(subjects)), [subjects, subjectsKey]);
-  useEffect(() => localStorage.setItem(logsKey, JSON.stringify(logs)), [logs, logsKey]);
-  useEffect(() => localStorage.setItem(studentsKey, JSON.stringify(students)), [students, studentsKey]);
-  useEffect(() => localStorage.setItem(tasksKey, JSON.stringify(tasks)), [tasks, tasksKey]);
-  useEffect(() => localStorage.setItem(gradesKey, JSON.stringify(grades)), [grades, gradesKey]);
-
-  // === СОСТОЯНИЯ ВКЛАДКИ "УЧЕТ ПАР" ===
-  const [selectedSubjectId, setSelectedSubjectId] = useState(subjects[0]?.id || '');
+  const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [lessonType, setLessonType] = useState('lab');
   const [subgroup, setSubgroup] = useState('1');
   const [pairsCount, setPairsCount] = useState(1);
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [topic, setTopic] = useState('');
+  const [filterSubject, setFilterSubject] = useState('all');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newSubj, setNewSubj] = useState({
     name: '',
     course: '3 курс',
-    group: '',
-    hasSubgroups: true,
-    totalLectures: 16,
-    totalLabs: 24
+    group_name: '',
+    has_subgroups: true,
+    total_lectures: 16,
+    total_labs: 24
   });
-
-  const [filterSubject, setFilterSubject] = useState('all');
 
   const activeSubject = useMemo(
     () => subjects.find(s => s.id === selectedSubjectId),
@@ -276,28 +250,49 @@ function TeacherDashboard({ user, onLogout }) {
   );
 
   useEffect(() => {
-    if (!selectedSubjectId && subjects.length > 0) {
-      setSelectedSubjectId(subjects[0].id);
-    }
-  }, [subjects, selectedSubjectId]);
-
-  useEffect(() => {
-    if (lessonType === 'lecture' || !activeSubject?.hasSubgroups) {
+    if (lessonType === 'lecture' || !activeSubject?.has_subgroups) {
       setSubgroup('all');
     } else if (subgroup === 'all') {
       setSubgroup('1');
     }
   }, [lessonType, activeSubject]);
 
+  const handleDocxUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const result = await mammoth.extractRawText({ arrayBuffer });
+      const text = result.value;
+
+      const moduleMatch = text.match(/(?:ПМ[-\s]?\d+|Модуль|Дисциплина|Пән)[:\s«"]*([^\n\r»"]+)/i);
+      const hoursMatches = text.match(/(\d{2,3})\s*(?:сағат|часов|ч\.)/gi);
+
+      let extractedName = moduleMatch ? moduleMatch[1].trim() : file.name.replace('.docx', '');
+      let totalHours = hoursMatches && hoursMatches[0] ? parseInt(hoursMatches[0]) : 72;
+      const totalPairs = Math.round(totalHours / 2);
+
+      setNewSubj(prev => ({
+        ...prev,
+        name: extractedName.slice(0, 120),
+        total_lectures: Math.round(totalPairs * 0.4),
+        total_labs: Math.round(totalPairs * 0.6)
+      }));
+    } catch (err) {
+      alert('Не удалось прочитать файл .docx. Заполните поля вручную.');
+    }
+  };
+
   const subjectsWithStats = useMemo(() => {
     return subjects.map(subj => {
-      const subjLogs = logs.filter(l => l.subjectId === subj.id);
+      const subjLogs = logs.filter(l => l.subject_id === subj.id);
       const doneLectures = subjLogs
         .filter(l => l.type === 'lecture')
         .reduce((acc, item) => acc + Number(item.pairs), 0);
-      const remLectures = subj.totalLectures - doneLectures;
+      const remLectures = subj.total_lectures - doneLectures;
 
-      if (subj.hasSubgroups) {
+      if (subj.has_subgroups) {
         const doneLabs1 = subjLogs
           .filter(l => l.type === 'lab' && (l.subgroup === '1' || l.subgroup === 'all'))
           .reduce((acc, item) => acc + Number(item.pairs), 0);
@@ -305,10 +300,9 @@ function TeacherDashboard({ user, onLogout }) {
           .filter(l => l.type === 'lab' && (l.subgroup === '2' || l.subgroup === 'all'))
           .reduce((acc, item) => acc + Number(item.pairs), 0);
 
-        const remLabs1 = subj.totalLabs - doneLabs1;
-        const remLabs2 = subj.totalLabs - doneLabs2;
-
-        const totalPlan = Number(subj.totalLectures) + Number(subj.totalLabs) * 2;
+        const remLabs1 = subj.total_labs - doneLabs1;
+        const remLabs2 = subj.total_labs - doneLabs2;
+        const totalPlan = Number(subj.total_lectures) + Number(subj.total_labs) * 2;
         const totalDone = doneLectures + doneLabs1 + doneLabs2;
         const progress = totalPlan > 0 ? Math.min(100, Math.round((totalDone / totalPlan) * 100)) : 0;
 
@@ -317,9 +311,8 @@ function TeacherDashboard({ user, onLogout }) {
         const doneLabs = subjLogs
           .filter(l => l.type === 'lab')
           .reduce((acc, item) => acc + Number(item.pairs), 0);
-        const remLabs = subj.totalLabs - doneLabs;
-
-        const totalPlan = Number(subj.totalLectures) + Number(subj.totalLabs);
+        const remLabs = subj.total_labs - doneLabs;
+        const totalPlan = Number(subj.total_lectures) + Number(subj.total_labs);
         const totalDone = doneLectures + doneLabs;
         const progress = totalPlan > 0 ? Math.min(100, Math.round((totalDone / totalPlan) * 100)) : 0;
 
@@ -328,149 +321,159 @@ function TeacherDashboard({ user, onLogout }) {
     });
   }, [subjects, logs]);
 
-  const handleAddLog = (e) => {
+  const handleAddLog = async (e) => {
     e.preventDefault();
     if (!selectedSubjectId) return;
-    const finalSubgroup = (lessonType === 'lecture' || !activeSubject?.hasSubgroups) ? 'all' : subgroup;
+    const finalSubgroup = (lessonType === 'lecture' || !activeSubject?.has_subgroups) ? 'all' : subgroup;
 
-    const newLog = {
-      id: `log-${Date.now()}`,
-      subjectId: selectedSubjectId,
+    const payload = {
+      user_id: user.id,
+      subject_id: selectedSubjectId,
       type: lessonType,
       subgroup: finalSubgroup,
       pairs: Number(pairsCount),
-      date,
+      lesson_date: date,
       topic: topic.trim() || (lessonType === 'lab' ? 'Лабораторная / практическая работа' : 'Лекционное занятие')
     };
 
-    setLogs([newLog, ...logs]);
-    setTopic('');
+    const { data, error } = await supabase.from('lesson_logs').insert([payload]).select().single();
+    if (!error && data) {
+      setLogs([data, ...logs]);
+      setTopic('');
+    }
   };
 
-  const handleAddSubject = (e) => {
+  const handleDeleteLog = async (id) => {
+    const { error } = await supabase.from('lesson_logs').delete().eq('id', id);
+    if (!error) setLogs(logs.filter(l => l.id !== id));
+  };
+
+  const handleAddSubject = async (e) => {
     e.preventDefault();
     if (!newSubj.name.trim()) return;
 
-    const created = {
-      id: `subj-${Date.now()}`,
+    const payload = {
+      user_id: user.id,
       name: newSubj.name.trim(),
       course: newSubj.course.trim(),
-      group: newSubj.group.trim() || 'Без группы',
-      hasSubgroups: Boolean(newSubj.hasSubgroups),
-      totalLectures: Number(newSubj.totalLectures) || 0,
-      totalLabs: Number(newSubj.totalLabs) || 0,
+      group_name: newSubj.group_name.trim() || 'Без группы',
+      has_subgroups: Boolean(newSubj.has_subgroups),
+      total_lectures: Number(newSubj.total_lectures) || 0,
+      total_labs: Number(newSubj.total_labs) || 0,
     };
 
-    setSubjects([...subjects, created]);
-    setSelectedSubjectId(created.id);
-    setGradeSubjectId(created.id);
-    setNewSubj({ name: '', course: '3 курс', group: '', hasSubgroups: true, totalLectures: 16, totalLabs: 24 });
-    setIsModalOpen(false);
+    const { data, error } = await supabase.from('subjects').insert([payload]).select().single();
+    if (!error && data) {
+      setSubjects([...subjects, data]);
+      setSelectedSubjectId(data.id);
+      setGradeSubjectId(data.id);
+      setNewSubj({ name: '', course: '3 курс', group_name: '', has_subgroups: true, total_lectures: 16, total_labs: 24 });
+      setIsModalOpen(false);
+    }
   };
 
-  const handleDeleteSubject = (id) => {
-    if (!window.confirm('Удалить предмет и все связанные записи из журнала?')) return;
-    setSubjects(subjects.filter(s => s.id !== id));
-    setLogs(logs.filter(l => l.subjectId !== id));
+  const handleDeleteSubject = async (id) => {
+    if (!window.confirm('Удалить предмет и все связанные данные?')) return;
+    const { error } = await supabase.from('subjects').delete().eq('id', id);
+    if (!error) {
+      setSubjects(subjects.filter(s => s.id !== id));
+      setLogs(logs.filter(l => l.subject_id !== id));
+    }
   };
 
-  // === СОСТОЯНИЯ И ЛОГИКА ВКЛАДКИ "УСПЕВАЕМОСТЬ И СТУДЕНТЫ" ===
-  const [gradeSubjectId, setGradeSubjectId] = useState(subjects[0]?.id || '');
-  const [gradeSubgroupFilter, setGradeSubgroupFilter] = useState('all'); // 'all' | '1' | '2'
-  
-  // Модалка массового добавления студентов
+  const [gradeSubjectId, setGradeSubjectId] = useState('');
+  const [gradeSubgroupFilter, setGradeSubgroupFilter] = useState('all');
   const [isStudentModalOpen, setIsStudentModalOpen] = useState(false);
   const [bulkStudentsText, setBulkStudentsText] = useState('');
   const [newStudentSubgroup, setNewStudentSubgroup] = useState('1');
-
-  // Добавление нового задания (колонки в ведомость)
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskMaxScore, setNewTaskMaxScore] = useState(100);
-
-  useEffect(() => {
-    if (!gradeSubjectId && subjects.length > 0) {
-      setGradeSubjectId(subjects[0].id);
-    }
-  }, [subjects, gradeSubjectId]);
 
   const activeGradeSubject = useMemo(
     () => subjects.find(s => s.id === gradeSubjectId),
     [subjects, gradeSubjectId]
   );
 
-  // Студенты текущей выбранной группы
   const groupStudents = useMemo(() => {
     if (!activeGradeSubject) return [];
     return students
-      .filter(st => st.group.toLowerCase() === activeGradeSubject.group.toLowerCase())
+      .filter(st => st.group_name.toLowerCase() === activeGradeSubject.group_name.toLowerCase())
       .filter(st => gradeSubgroupFilter === 'all' || st.subgroup === gradeSubgroupFilter)
-      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
   }, [students, activeGradeSubject, gradeSubgroupFilter]);
 
-  // Задания текущей выбранной дисциплины
   const subjectTasks = useMemo(() => {
     if (!activeGradeSubject) return [];
-    return tasks.filter(t => t.subjectId === activeGradeSubject.id);
+    return tasks.filter(t => t.subject_id === activeGradeSubject.id);
   }, [tasks, activeGradeSubject]);
 
-  const handleAddBulkStudents = (e) => {
+  const handleAddBulkStudents = async (e) => {
     e.preventDefault();
     if (!activeGradeSubject || !bulkStudentsText.trim()) return;
 
     const lines = bulkStudentsText
       .split('\n')
-      .map(line => line.replace(/^\d+[\.\)\s]+/, '').trim()) // убираем нумерацию "1. Иванов"
+      .map(line => line.replace(/^\d+[\.\)\s]+/, '').trim())
       .filter(Boolean);
 
-    const createdStudents = lines.map((name, idx) => ({
-      id: `stud-${Date.now()}-${idx}`,
-      fullName: name,
-      group: activeGradeSubject.group,
-      subgroup: activeGradeSubject.hasSubgroups ? newStudentSubgroup : '1'
+    const payload = lines.map(name => ({
+      user_id: user.id,
+      full_name: name,
+      group_name: activeGradeSubject.group_name,
+      subgroup: activeGradeSubject.has_subgroups ? newStudentSubgroup : '1'
     }));
 
-    setStudents([...students, ...createdStudents]);
-    setBulkStudentsText('');
-    setIsStudentModalOpen(false);
+    const { data, error } = await supabase.from('students').insert(payload).select();
+    if (!error && data) {
+      setStudents([...students, ...data]);
+      setBulkStudentsText('');
+      setIsStudentModalOpen(false);
+    }
   };
 
-  const handleDeleteStudent = (studentId) => {
-    if (!window.confirm('Удалить студента из списка группы?')) return;
-    setStudents(students.filter(s => s.id !== studentId));
+  const handleToggleStudentSubgroup = async (student) => {
+    const nextSub = student.subgroup === '1' ? '2' : '1';
+    const { error } = await supabase.from('students').update({ subgroup: nextSub }).eq('id', student.id);
+    if (!error) {
+      setStudents(students.map(s => s.id === student.id ? { ...s, subgroup: nextSub } : s));
+    }
   };
 
-  const handleToggleStudentSubgroup = (studentId) => {
-    setStudents(students.map(s => {
-      if (s.id !== studentId) return s;
-      return { ...s, subgroup: s.subgroup === '1' ? '2' : '1' };
-    }));
+  const handleDeleteStudent = async (id) => {
+    if (!window.confirm('Удалить студента из списка?')) return;
+    const { error } = await supabase.from('students').delete().eq('id', id);
+    if (!error) setStudents(students.filter(s => s.id !== id));
   };
 
-  const handleAddTask = (e) => {
+  const handleAddTask = async (e) => {
     e.preventDefault();
     if (!activeGradeSubject || !newTaskTitle.trim()) return;
 
-    const createdTask = {
-      id: `task-${Date.now()}`,
-      subjectId: activeGradeSubject.id,
+    const payload = {
+      user_id: user.id,
+      subject_id: activeGradeSubject.id,
       title: newTaskTitle.trim(),
-      maxScore: Number(newTaskMaxScore) || 100
+      max_score: Number(newTaskMaxScore) || 100
     };
 
-    setTasks([...tasks, createdTask]);
-    setNewTaskTitle('');
+    const { data, error } = await supabase.from('tasks').insert([payload]).select().single();
+    if (!error && data) {
+      setTasks([...tasks, data]);
+      setNewTaskTitle('');
+    }
   };
 
-  const handleDeleteTask = (taskId) => {
-    if (!window.confirm('Удалить это задание и все оценки по нему?')) return;
-    setTasks(tasks.filter(t => t.id !== taskId));
+  const handleDeleteTask = async (id) => {
+    if (!window.confirm('Удалить задание и все оценки по нему?')) return;
+    const { error } = await supabase.from('tasks').delete().eq('id', id);
+    if (!error) setTasks(tasks.filter(t => t.id !== id));
   };
 
-  const handleGradeChange = (studentId, taskId, value) => {
+  const handleGradeChange = async (studentId, taskId, value) => {
     if (!activeGradeSubject) return;
     const subjId = activeGradeSubject.id;
 
-    setGrades(prev => ({
+    setGradesMap(prev => ({
       ...prev,
       [subjId]: {
         ...(prev[subjId] || {}),
@@ -480,96 +483,67 @@ function TeacherDashboard({ user, onLogout }) {
         }
       }
     }));
+
+    await supabase.from('grades').upsert({
+      user_id: user.id,
+      subject_id: subjId,
+      student_id: studentId,
+      task_id: taskId,
+      value: value
+    }, { onConflict: 'student_id,task_id' });
   };
 
-  // Экспорт часов в Excel
-  const handleExportHoursCSV = () => {
+  const handleExportCSV = () => {
     let csv = '\uFEFF';
-    csv += `Преподаватель: ${user.fullName}\n\n`;
-    csv += 'СВОДКА ПО УЧЕБНОМУ ПЛАНУ (В ПАРАХ)\n';
-    csv += 'Дисциплина;Курс;Группа;Подгруппы;Лекции (План/Проведено/Остаток);Лаб 1 подгр (План/Проведено/Остаток);Лаб 2 подгр (План/Проведено/Остаток)\n';
-    
-    subjectsWithStats.forEach(s => {
-      const lecStr = `${s.totalLectures} / ${s.doneLectures} / ${s.remLectures}`;
-      if (s.hasSubgroups) {
-        const lab1Str = `${s.totalLabs} / ${s.doneLabs1} / ${s.remLabs1}`;
-        const lab2Str = `${s.totalLabs} / ${s.doneLabs2} / ${s.remLabs2}`;
-        csv += `"${s.name}";"${s.course}";"${s.group}";Да;"${lecStr}";"${lab1Str}";"${lab2Str}"\n`;
-      } else {
-        const labStr = `${s.totalLabs} / ${s.doneLabs} / ${s.remLabs}`;
-        csv += `"${s.name}";"${s.course}";"${s.group}";Нет;"${lecStr}";"${labStr}";"—"\n`;
-      }
-    });
-
-    csv += '\nЖУРНАЛ ПРОВЕДЕННЫХ ЗАНЯТИЙ\n';
-    csv += 'Дата;Дисциплина;Группа;Подгруппа;Тип занятия;Кол-во пар;Академ. часов;Тема\n';
-    
-    logs.forEach(l => {
-      const s = subjects.find(item => item.id === l.subjectId);
-      const typeLabel = l.type === 'lab' ? 'Лабораторная / Практ.' : 'Лекция';
-      const subLabel = l.subgroup === '1' ? '1 подгруппа' : l.subgroup === '2' ? '2 подгруппа' : 'Вся группа';
-      csv += `${l.date};"${s?.name || 'Удален'}";"${s?.group || ''}";"${subLabel}";${typeLabel};${l.pairs};${l.pairs * 2};"${l.topic.replace(/"/g, '""')}"\n`;
-    });
-
-    downloadCSV(csv, `Учет_часов_${user.fullName}_${new Date().toISOString().split('T')[0]}.csv`);
-  };
-
-  // Экспорт ведомости оценок в Excel
-  const handleExportGradesCSV = () => {
-    if (!activeGradeSubject) return;
-    let csv = '\uFEFF';
-    csv += `Ведомость успеваемости: ${activeGradeSubject.name} (${activeGradeSubject.group})\n`;
-    csv += `Преподаватель: ${user.fullName}\n\n`;
-
-    const headers = ['№', 'ФИО студента', 'Подгруппа', ...subjectTasks.map(t => t.title), 'Средний балл'];
-    csv += headers.map(h => `"${h}"`).join(';') + '\n';
-
-    const subjGrades = grades[activeGradeSubject.id] || {};
-
-    groupStudents.forEach((st, index) => {
-      const stGrades = subjGrades[st.id] || {};
-      const numericScores = [];
-      const rowScores = subjectTasks.map(t => {
-        const val = stGrades[t.id];
-        if (val !== undefined && val !== '' && !isNaN(Number(val))) {
-          numericScores.push(Number(val));
-        }
-        return val || '';
+    if (activeTab === 'hours') {
+      csv += `Преподаватель: ${teacherName}\n\n`;
+      csv += 'Дисциплина;Курс;Группа;Лекции (План/Проведено/Остаток);Лаб 1 подгр (План/Проведено/Остаток);Лаб 2 подгр (План/Проведено/Остаток)\n';
+      subjectsWithStats.forEach(s => {
+        const lec = `${s.total_lectures}/${s.doneLectures}/${s.remLectures}`;
+        const l1 = s.has_subgroups ? `${s.total_labs}/${s.doneLabs1}/${s.remLabs1}` : `${s.total_labs}/${s.doneLabs}/${s.remLabs}`;
+        const l2 = s.has_subgroups ? `${s.total_labs}/${s.doneLabs2}/${s.remLabs2}` : '—';
+        csv += `"${s.name}";"${s.course}";"${s.group_name}";"${lec}";"${l1}";"${l2}"\n`;
       });
+    } else if (activeGradeSubject) {
+      csv += `Ведомость: ${activeGradeSubject.name} (${activeGradeSubject.group_name})\n\n`;
+      const headers = ['№', 'ФИО студента', 'Подгруппа', ...subjectTasks.map(t => t.title), 'Средний балл'];
+      csv += headers.map(h => `"${h}"`).join(';') + '\n';
+      const subjGrades = gradesMap[activeGradeSubject.id] || {};
 
-      const avg = numericScores.length > 0 
-        ? (numericScores.reduce((a, b) => a + b, 0) / numericScores.length).toFixed(1).replace('.', ',')
-        : '';
+      groupStudents.forEach((st, idx) => {
+        const stGrades = subjGrades[st.id] || {};
+        const nums = [];
+        const scores = subjectTasks.map(t => {
+          const val = stGrades[t.id] || '';
+          if (val !== '' && !isNaN(Number(val))) nums.push(Number(val));
+          return val;
+        });
+        const avg = nums.length > 0 ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(1).replace('.', ',') : '';
+        csv += [idx + 1, `"${st.full_name}"`, `${st.subgroup} подгр.`, ...scores, avg].join(';') + '\n';
+      });
+    }
 
-      const row = [
-        index + 1,
-        `"${st.fullName}"`,
-        activeGradeSubject.hasSubgroups ? `${st.subgroup} подгр.` : 'Общая',
-        ...rowScores,
-        avg
-      ];
-      csv += row.join(';') + '\n';
-    });
-
-    downloadCSV(csv, `Ведомость_${activeGradeSubject.group}_${new Date().toISOString().split('T')[0]}.csv`);
-  };
-
-  const downloadCSV = (content, filename) => {
-    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = `Журнал_${new Date().toISOString().split('T')[0]}.csv`;
     a.click();
   };
 
-  const filteredLogs = filterSubject === 'all' 
-    ? logs 
-    : logs.filter(l => l.subjectId === filterSubject);
+  if (loadingData) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 gap-3">
+        <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+        <p className="text-sm text-slate-500">Загрузка вашего учебного плана...</p>
+      </div>
+    );
+  }
+
+  const filteredLogs = filterSubject === 'all' ? logs : logs.filter(l => l.subject_id === filterSubject);
 
   return (
     <div className="min-h-screen text-slate-800 pb-12">
-      {/* Шапка */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -578,11 +552,10 @@ function TeacherDashboard({ user, onLogout }) {
             </div>
             <div>
               <h1 className="text-lg font-bold text-slate-900">Журнал преподавателя</h1>
-              <p className="text-xs text-slate-500">Преподаватель: <span className="font-semibold text-slate-700">{user.fullName}</span></p>
+              <p className="text-xs text-slate-500">{teacherName}</p>
             </div>
           </div>
 
-          {/* Переключатель разделов */}
           <nav className="flex bg-slate-100 p-1 rounded-xl">
             <button
               onClick={() => setActiveTab('hours')}
@@ -610,18 +583,17 @@ function TeacherDashboard({ user, onLogout }) {
               className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-3 py-2 rounded-lg text-sm font-medium transition"
             >
               <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Предмет</span>
+              <span className="hidden sm:inline">Предмет / РУП</span>
             </button>
             <button
-              onClick={activeTab === 'hours' ? handleExportHoursCSV : handleExportGradesCSV}
+              onClick={handleExportCSV}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition"
-              title="Выгрузить текущий раздел в Excel"
             >
               <Download className="w-4 h-4" />
               <span className="hidden sm:inline">Excel</span>
             </button>
             <button
-              onClick={onLogout}
+              onClick={() => supabase.auth.signOut()}
               className="flex items-center gap-1.5 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 px-3 py-2 rounded-lg text-sm font-medium transition"
               title="Выйти"
             >
@@ -631,9 +603,6 @@ function TeacherDashboard({ user, onLogout }) {
         </div>
       </header>
 
-      {/* =====================================================================
-          ВКЛАДКА 1: УЧЕТ ПАР И ОСТАТКОВ ЧАСОВ
-      ====================================================================== */}
       {activeTab === 'hours' && (
         <main className="max-w-7xl mx-auto px-4 mt-8 space-y-8">
           <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
@@ -644,7 +613,7 @@ function TeacherDashboard({ user, onLogout }) {
 
             {subjects.length === 0 ? (
               <div className="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-300">
-                <p className="text-slate-600 mb-3">Сначала добавьте хотя бы одну дисциплину из вашего РУП</p>
+                <p className="text-slate-600 mb-3">Добавьте дисциплину вручную или загрузите файл РУП (.docx)</p>
                 <button
                   onClick={() => setIsModalOpen(true)}
                   className="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-medium"
@@ -659,35 +628,33 @@ function TeacherDashboard({ user, onLogout }) {
                   <select
                     value={selectedSubjectId}
                     onChange={(e) => setSelectedSubjectId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none bg-white"
                   >
                     {subjects.map(s => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.group} · {s.course})
-                      </option>
+                      <option key={s.id} value={s.id}>{s.name} ({s.group_name})</option>
                     ))}
                   </select>
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Тип занятия</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Тип</label>
                   <select
                     value={lessonType}
                     onChange={(e) => setLessonType(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none bg-white"
                   >
-                    <option value="lab">Лаб. / Практическая</option>
+                    <option value="lab">Лаб. / Практ.</option>
                     <option value="lecture">Лекция</option>
                   </select>
                 </div>
 
                 <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-slate-600 mb-1">Подгруппа</label>
-                  {lessonType === 'lab' && activeSubject?.hasSubgroups ? (
+                  {lessonType === 'lab' && activeSubject?.has_subgroups ? (
                     <select
                       value={subgroup}
                       onChange={(e) => setSubgroup(e.target.value)}
-                      className="w-full rounded-lg border border-indigo-300 bg-indigo-50/40 px-3 py-2.5 text-sm font-medium text-indigo-900 focus:ring-2 focus:ring-indigo-500 outline-none"
+                      className="w-full rounded-lg border border-indigo-300 bg-indigo-50/40 px-3 py-2.5 text-sm font-medium text-indigo-900 outline-none"
                     >
                       <option value="1">1-я подгруппа</option>
                       <option value="2">2-я подгруппа</option>
@@ -701,9 +668,7 @@ function TeacherDashboard({ user, onLogout }) {
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Кол-во пар ({pairsCount * 2} ч.)
-                  </label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Пар ({pairsCount * 2} ч.)</label>
                   <input
                     type="number"
                     min="0.5"
@@ -711,7 +676,7 @@ function TeacherDashboard({ user, onLogout }) {
                     step="0.5"
                     value={pairsCount}
                     onChange={(e) => setPairsCount(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none"
                     required
                   />
                 </div>
@@ -722,7 +687,7 @@ function TeacherDashboard({ user, onLogout }) {
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none"
                     required
                   />
                 </div>
@@ -730,10 +695,10 @@ function TeacherDashboard({ user, onLogout }) {
                 <div className="md:col-span-10">
                   <input
                     type="text"
-                    placeholder="Тема или № лабораторной (например: Лаб. №2 — Работа с БД, 2 пары подряд)"
+                    placeholder="Тема занятия (например: Лаб. №3 — 2 пары подряд)"
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white outline-none"
                   />
                 </div>
 
@@ -749,268 +714,154 @@ function TeacherDashboard({ user, onLogout }) {
             )}
           </section>
 
-          <section>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold flex items-center gap-2">
-                <Layers className="w-5 h-5 text-indigo-600" />
-                Остаток часов по дисциплинам
-              </h2>
-              <span className="text-xs text-slate-500">1 пара = 2 академических часа</span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {subjectsWithStats.map(subj => {
-                const isCompleted = subj.hasSubgroups
-                  ? (subj.remLectures <= 0 && subj.remLabs1 <= 0 && subj.remLabs2 <= 0)
-                  : (subj.remLectures <= 0 && subj.remLabs <= 0);
-                const isOver = subj.hasSubgroups
-                  ? (subj.remLectures < 0 || subj.remLabs1 < 0 || subj.remLabs2 < 0)
-                  : (subj.remLectures < 0 || subj.remLabs < 0);
-
-                return (
-                  <div 
-                    key={subj.id} 
-                    className={`bg-white rounded-2xl border p-5 shadow-sm transition ${
-                      isOver ? 'border-amber-300' : isCompleted ? 'border-emerald-300 bg-emerald-50/20' : 'border-slate-200'
-                    }`}
-                  >
-                    <div className="flex justify-between items-start gap-3 mb-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
-                            {subj.group}
-                          </span>
-                          <span className="text-xs text-slate-500">{subj.course}</span>
-                          {subj.hasSubgroups && (
-                            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 flex items-center gap-1">
-                              <Users className="w-3 h-3" /> 2 подгруппы
-                            </span>
-                          )}
-                        </div>
-                        <h3 className="font-bold text-slate-900 leading-snug">{subj.name}</h3>
-                      </div>
-                      <button
-                        onClick={() => handleDeleteSubject(subj.id)}
-                        className="text-slate-400 hover:text-rose-600 p-1 rounded transition"
-                        title="Удалить дисциплину"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {subjectsWithStats.map(subj => (
+              <div key={subj.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div className="flex justify-between items-start gap-3 mb-3">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+                        {subj.group_name}
+                      </span>
+                      <span className="text-xs text-slate-500">{subj.course}</span>
                     </div>
-
-                    <div className="mb-4">
-                      <div className="flex justify-between text-xs mb-1">
-                        <span className="text-slate-600">Вычитано: {subj.totalDone} из {subj.totalPlan} пар ({subj.totalDone * 2} из {subj.totalPlan * 2} ч.)</span>
-                        <span className="font-semibold text-indigo-600">{subj.progress}%</span>
-                      </div>
-                      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                        <div 
-                          className={`h-full transition-all duration-300 ${isCompleted ? 'bg-emerald-500' : 'bg-indigo-600'}`}
-                          style={{ width: `${subj.progress}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {subj.hasSubgroups ? (
-                      <div className="space-y-2.5">
-                        <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 flex items-center justify-between">
-                          <div>
-                            <div className="text-xs text-slate-500">Лекции (вся группа)</div>
-                            <div className={`text-base font-bold ${subj.remLectures < 0 ? 'text-amber-600' : subj.remLectures === 0 ? 'text-emerald-600' : 'text-slate-800'}`}>
-                              {subj.remLectures > 0 ? `Осталось: ${subj.remLectures} пар (${subj.remLectures * 2} ч.)` : subj.remLectures === 0 ? 'Выполнено' : `Перебор: +${Math.abs(subj.remLectures)} пар`}
-                            </div>
-                          </div>
-                          <span className="text-xs font-medium text-slate-500 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
-                            {subj.doneLectures} / {subj.totalLectures} пар
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div className="bg-purple-50/40 rounded-xl p-3 border border-purple-100">
-                            <div className="text-xs font-medium text-purple-800 mb-1">Лаб. — 1 подгруппа</div>
-                            <div className={`text-base font-bold ${subj.remLabs1 < 0 ? 'text-amber-600' : subj.remLabs1 === 0 ? 'text-emerald-600' : 'text-indigo-700'}`}>
-                              {subj.remLabs1 > 0 ? `Осталось: ${subj.remLabs1} п.` : subj.remLabs1 === 0 ? 'Готово' : `+${Math.abs(subj.remLabs1)} п.`}
-                            </div>
-                            <div className="text-xs text-slate-500 mt-0.5">
-                              Проведено: {subj.doneLabs1} из {subj.totalLabs} пар
-                            </div>
-                          </div>
-
-                          <div className="bg-purple-50/40 rounded-xl p-3 border border-purple-100">
-                            <div className="text-xs font-medium text-purple-800 mb-1">Лаб. — 2 подгруппа</div>
-                            <div className={`text-base font-bold ${subj.remLabs2 < 0 ? 'text-amber-600' : subj.remLabs2 === 0 ? 'text-emerald-600' : 'text-indigo-700'}`}>
-                              {subj.remLabs2 > 0 ? `Осталось: ${subj.remLabs2} п.` : subj.remLabs2 === 0 ? 'Готово' : `+${Math.abs(subj.remLabs2)} п.`}
-                            </div>
-                            <div className="text-xs text-slate-500 mt-0.5">
-                              Проведено: {subj.doneLabs2} из {subj.totalLabs} пар
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
-                          <div className="text-xs text-slate-500 mb-1">Лекции</div>
-                          <div className="flex items-baseline justify-between">
-                            <span className={`text-base font-bold ${subj.remLectures < 0 ? 'text-amber-600' : subj.remLectures === 0 ? 'text-emerald-600' : 'text-slate-800'}`}>
-                              {subj.remLectures > 0 ? `Осталось: ${subj.remLectures} п.` : subj.remLectures === 0 ? 'Выполнено' : `Перебор: +${Math.abs(subj.remLectures)}`}
-                            </span>
-                            <span className="text-xs text-slate-400">{subj.doneLectures}/{subj.totalLectures}</span>
-                          </div>
-                        </div>
-
-                        <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
-                          <div className="text-xs text-slate-500 mb-1">Лаб. / Практические</div>
-                          <div className="flex items-baseline justify-between">
-                            <span className={`text-base font-bold ${subj.remLabs < 0 ? 'text-amber-600' : subj.remLabs === 0 ? 'text-emerald-600' : 'text-indigo-600'}`}>
-                              {subj.remLabs > 0 ? `Осталось: ${subj.remLabs} п.` : subj.remLabs === 0 ? 'Выполнено' : `Перебор: +${Math.abs(subj.remLabs)}`}
-                            </span>
-                            <span className="text-xs text-slate-400">{subj.doneLabs}/{subj.totalLabs}</span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {isOver && (
-                      <div className="mt-3 flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        Проведено больше пар, чем заложено в учебном плане.
-                      </div>
-                    )}
+                    <h3 className="font-bold text-slate-900">{subj.name}</h3>
                   </div>
-                );
-              })}
-            </div>
+                  <button onClick={() => handleDeleteSubject(subj.id)} className="text-slate-400 hover:text-rose-600 p-1">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="mb-4">
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-slate-600">Вычитано: {subj.totalDone} из {subj.totalPlan} пар</span>
+                    <span className="font-semibold text-indigo-600">{subj.progress}%</span>
+                  </div>
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-indigo-600 transition-all" style={{ width: `${subj.progress}%` }} />
+                  </div>
+                </div>
+
+                {subj.has_subgroups ? (
+                  <div className="space-y-2.5">
+                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 flex justify-between items-center">
+                      <div>
+                        <div className="text-xs text-slate-500">Лекции</div>
+                        <div className="text-base font-bold text-slate-800">Осталось: {subj.remLectures} пар</div>
+                      </div>
+                      <span className="text-xs text-slate-500">{subj.doneLectures} / {subj.total_lectures} п.</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="bg-purple-50/40 rounded-xl p-3 border border-purple-100">
+                        <div className="text-xs font-medium text-purple-800">Лаб. — 1 подгр.</div>
+                        <div className="text-base font-bold text-indigo-700">Осталось: {subj.remLabs1} п.</div>
+                        <div className="text-xs text-slate-500">{subj.doneLabs1} / {subj.total_labs} п.</div>
+                      </div>
+                      <div className="bg-purple-50/40 rounded-xl p-3 border border-purple-100">
+                        <div className="text-xs font-medium text-purple-800">Лаб. — 2 подгр.</div>
+                        <div className="text-base font-bold text-indigo-700">Осталось: {subj.remLabs2} п.</div>
+                        <div className="text-xs text-slate-500">{subj.doneLabs2} / {subj.total_labs} п.</div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                      <div className="text-xs text-slate-500">Лекции</div>
+                      <div className="text-base font-bold">Осталось: {subj.remLectures} п.</div>
+                    </div>
+                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                      <div className="text-xs text-slate-500">Лаб./Практ.</div>
+                      <div className="text-base font-bold text-indigo-600">Осталось: {subj.remLabs} п.</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
           </section>
 
           <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+            <div className="flex justify-between items-center mb-4">
               <h2 className="text-lg font-semibold flex items-center gap-2">
                 <Clock className="w-5 h-5 text-indigo-600" />
-                Журнал проведенных занятий ({filteredLogs.length})
+                Журнал занятий ({filteredLogs.length})
               </h2>
-
-              <div className="flex items-center gap-2">
-                <Filter className="w-4 h-4 text-slate-400" />
-                <select
-                  value={filterSubject}
-                  onChange={(e) => setFilterSubject(e.target.value)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-slate-50 outline-none"
-                >
-                  <option value="all">Все дисциплины</option>
-                  {subjects.map(s => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.group})</option>
-                  ))}
-                </select>
-              </div>
+              <select
+                value={filterSubject}
+                onChange={(e) => setFilterSubject(e.target.value)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-slate-50"
+              >
+                <option value="all">Все дисциплины</option>
+                {subjects.map(s => <option key={s.id} value={s.id}>{s.name} ({s.group_name})</option>)}
+              </select>
             </div>
-
-            {filteredLogs.length === 0 ? (
-              <p className="text-sm text-slate-500 text-center py-8">Записей пока нет. Отметьте первую пару выше.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs text-slate-500 uppercase">
-                      <th className="py-3 px-3">Дата</th>
-                      <th className="py-3 px-3">Дисциплина / Группа</th>
-                      <th className="py-3 px-3">Тип / Подгруппа</th>
-                      <th className="py-3 px-3">Пары (часы)</th>
-                      <th className="py-3 px-3">Тема</th>
-                      <th className="py-3 px-3 text-right">Действие</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {filteredLogs.map(log => {
-                      const subj = subjects.find(s => s.id === log.subjectId);
-                      return (
-                        <tr key={log.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-3 whitespace-nowrap text-slate-600">{log.date}</td>
-                          <td className="py-3 px-3">
-                            <div className="font-medium text-slate-900">{subj?.name || 'Удаленный предмет'}</div>
-                            <div className="text-xs text-slate-500">{subj?.group} · {subj?.course}</div>
-                          </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className={`px-2.5 py-0.5 rounded-md text-xs font-medium ${
-                                log.type === 'lab' 
-                                  ? 'bg-purple-50 text-purple-700' 
-                                  : 'bg-sky-50 text-sky-700'
-                              }`}>
-                                {log.type === 'lab' ? 'Лаб./Практ.' : 'Лекция'}
-                              </span>
-                              {log.subgroup && log.subgroup !== 'all' && (
-                                <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-700">
-                                  {log.subgroup} подгр.
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <span className="font-semibold">{log.pairs} п.</span>
-                            <span className="text-xs text-slate-400 ml-1">({log.pairs * 2} ч.)</span>
-                          </td>
-                          <td className="py-3 px-3 text-slate-600">{log.topic}</td>
-                          <td className="py-3 px-3 text-right">
-                            <button
-                              onClick={() => setLogs(logs.filter(l => l.id !== log.id))}
-                              className="text-slate-400 hover:text-rose-600 p-1 rounded transition"
-                              title="Удалить запись"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500 uppercase">
+                    <th className="py-3 px-3">Дата</th>
+                    <th className="py-3 px-3">Дисциплина</th>
+                    <th className="py-3 px-3">Тип / Подгруппа</th>
+                    <th className="py-3 px-3">Пары</th>
+                    <th className="py-3 px-3">Тема</th>
+                    <th className="py-3 px-3 text-right"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredLogs.map(log => {
+                    const subj = subjects.find(s => s.id === log.subject_id);
+                    return (
+                      <tr key={log.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-3 whitespace-nowrap text-slate-600">{log.lesson_date}</td>
+                        <td className="py-3 px-3 font-medium">{subj?.name} ({subj?.group_name})</td>
+                        <td className="py-3 px-3">
+                          <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 text-xs">
+                            {log.type === 'lab' ? 'Лаб.' : 'Лекция'} {log.subgroup !== 'all' ? `(${log.subgroup} подгр.)` : ''}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 font-semibold">{log.pairs} п.</td>
+                        <td className="py-3 px-3 text-slate-600">{log.topic}</td>
+                        <td className="py-3 px-3 text-right">
+                          <button onClick={() => handleDeleteLog(log.id)} className="text-slate-400 hover:text-rose-600">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         </main>
       )}
 
-      {/* =====================================================================
-          ВКЛАДКА 2: СПИСОК СТУДЕНТОВ И ВЕДОМОСТЬ ОЦЕНОК
-      ====================================================================== */}
       {activeTab === 'grades' && (
         <main className="max-w-7xl mx-auto px-4 mt-8 space-y-6">
-          {/* Панель выбора дисциплины и управления */}
           <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="flex flex-wrap items-center gap-4 flex-1">
-                <div className="min-w-[280px] flex-1 max-w-md">
+                <div className="min-w-[260px] flex-1 max-w-md">
                   <label className="block text-xs font-medium text-slate-600 mb-1">Дисциплина и группа</label>
                   <select
                     value={gradeSubjectId}
-                    onChange={(e) => {
-                      setGradeSubjectId(e.target.value);
-                      setGradeSubgroupFilter('all');
-                    }}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white"
+                    onChange={(e) => { setGradeSubjectId(e.target.value); setGradeSubgroupFilter('all'); }}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                   >
-                    {subjects.map(s => (
-                      <option key={s.id} value={s.id}>
-                        {s.group} — {s.name}
-                      </option>
-                    ))}
+                    {subjects.map(s => <option key={s.id} value={s.id}>{s.group_name} — {s.name}</option>)}
                   </select>
                 </div>
 
-                {activeGradeSubject?.hasSubgroups && (
+                {activeGradeSubject?.has_subgroups && (
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">Подгруппа</label>
                     <div className="flex bg-slate-100 p-1 rounded-lg">
                       {['all', '1', '2'].map(sub => (
                         <button
                           key={sub}
-                          type="button"
                           onClick={() => setGradeSubgroupFilter(sub)}
-                          className={`px-3 py-1 rounded-md text-xs font-medium transition ${
-                            gradeSubgroupFilter === sub 
-                              ? 'bg-white text-indigo-700 shadow-xs' 
-                              : 'text-slate-600 hover:text-slate-900'
+                          className={`px-3 py-1 rounded-md text-xs font-medium ${
+                            gradeSubgroupFilter === sub ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
                           }`}
                         >
                           {sub === 'all' ? 'Все' : `${sub} подгр.`}
@@ -1024,291 +875,204 @@ function TeacherDashboard({ user, onLogout }) {
               {activeGradeSubject && (
                 <button
                   onClick={() => setIsStudentModalOpen(true)}
-                  className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition"
+                  className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium"
                 >
                   <UserPlus className="w-4 h-4" />
-                  Добавить студентов в {activeGradeSubject.group}
+                  Добавить студентов
                 </button>
               )}
             </div>
 
-            {/* Форма добавления нового задания / лабораторной в таблицу оценок */}
             {activeGradeSubject && (
               <form onSubmit={handleAddTask} className="mt-5 pt-5 border-t border-slate-100 flex flex-wrap items-end gap-3">
                 <div className="flex-1 min-w-[220px]">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Добавить задание / лабораторную в ведомость
-                  </label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Новое задание / лабораторная</label>
                   <input
                     type="text"
-                    placeholder="Например: Лаб. №1, Практическая №2 или СРС"
+                    placeholder="Например: Лаб. №1"
                     value={newTaskTitle}
                     onChange={(e) => setNewTaskTitle(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     required
                   />
                 </div>
-                <div className="w-32">
+                <div className="w-28">
                   <label className="block text-xs font-medium text-slate-600 mb-1">Макс. балл</label>
                   <input
                     type="number"
-                    min="1"
-                    max="100"
                     value={newTaskMaxScore}
                     onChange={(e) => setNewTaskMaxScore(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
-                <button
-                  type="submit"
-                  className="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" />
-                  Добавить колонку
+                <button type="submit" className="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-medium">
+                  + Колонка
                 </button>
               </form>
             )}
           </section>
 
-          {/* Таблица ведомости */}
           <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-            <div className="p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ClipboardList className="w-5 h-5 text-indigo-600" />
-                <h2 className="text-base font-bold text-slate-900">
-                  Ведомость успеваемости {activeGradeSubject ? `— группа ${activeGradeSubject.group}` : ''}
-                </h2>
-              </div>
-              <span className="text-xs text-slate-500">
-                Оценки сохраняются автоматически при вводе
-              </span>
+            <div className="p-4 border-b border-slate-200 flex justify-between items-center">
+              <span className="font-bold text-sm">Ведомость (можно вводить баллы или «н» за пропуск)</span>
             </div>
-
-            {!activeGradeSubject ? (
-              <div className="p-8 text-center text-sm text-slate-500">Сначала создайте дисциплину</div>
-            ) : groupStudents.length === 0 ? (
-              <div className="p-10 text-center">
-                <Users className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                <p className="text-sm text-slate-600 mb-3">
-                  В группе <b>{activeGradeSubject.group}</b> пока нет ни одного студента.
-                </p>
-                <button
-                  onClick={() => setIsStudentModalOpen(true)}
-                  className="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-4 py-2 rounded-lg text-sm font-medium transition"
-                >
-                  + Загрузить список группы
-                </button>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                      <th className="py-3 px-3 w-10 text-center">№</th>
-                      <th className="py-3 px-3 min-w-[220px] sticky left-0 bg-slate-50 z-10">ФИО студента</th>
-                      {activeGradeSubject.hasSubgroups && (
-                        <th className="py-3 px-3 w-28 text-center">Подгруппа</th>
-                      )}
-                      {subjectTasks.map(task => (
-                        <th key={task.id} className="py-3 px-3 min-w-[130px] text-center border-l border-slate-200">
-                          <div className="flex items-center justify-center gap-1">
-                            <span className="font-semibold text-slate-800">{task.title}</span>
-                            <button
-                              onClick={() => handleDeleteTask(task.id)}
-                              className="text-slate-300 hover:text-rose-500 p-0.5 transition"
-                              title="Удалить колонку"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          <div className="text-[10px] font-normal text-slate-400">макс. {task.maxScore}</div>
-                        </th>
-                      ))}
-                      <th className="py-3 px-3 w-28 text-center border-l border-slate-200 bg-indigo-50/40 font-bold text-indigo-900">
-                        Средний
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                    <th className="py-3 px-3 w-10">№</th>
+                    <th className="py-3 px-3 min-w-[200px]">ФИО студента</th>
+                    {activeGradeSubject?.has_subgroups && <th className="py-3 px-3 text-center">Подгр.</th>}
+                    {subjectTasks.map(task => (
+                      <th key={task.id} className="py-3 px-3 min-w-[110px] text-center border-l border-slate-200">
+                        <div className="flex items-center justify-center gap-1">
+                          <span>{task.title}</span>
+                          <button onClick={() => handleDeleteTask(task.id)} className="text-slate-300 hover:text-rose-500">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </th>
-                      <th className="py-3 px-2 w-10"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {groupStudents.map((student, idx) => {
-                      const subjGrades = grades[activeGradeSubject.id] || {};
-                      const studentScores = subjGrades[student.id] || {};
+                    ))}
+                    <th className="py-3 px-3 text-center border-l border-slate-200 bg-indigo-50/40">Средний</th>
+                    <th className="py-3 px-2 w-8"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {groupStudents.map((st, idx) => {
+                    const stScores = (gradesMap[activeGradeSubject?.id]?.[st.id]) || {};
+                    const nums = subjectTasks
+                      .map(t => stScores[t.id])
+                      .filter(v => v !== undefined && v !== '' && !isNaN(Number(v)))
+                      .map(Number);
+                    const avg = nums.length > 0 ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(1) : '—';
 
-                      const validNumbers = subjectTasks
-                        .map(t => studentScores[t.id])
-                        .filter(val => val !== undefined && val !== '' && !isNaN(Number(val)))
-                        .map(Number);
-
-                      const avgScore = validNumbers.length > 0
-                        ? (validNumbers.reduce((a, b) => a + b, 0) / validNumbers.length).toFixed(1)
-                        : '—';
-
-                      return (
-                        <tr key={student.id} className="hover:bg-slate-50/80">
-                          <td className="py-2.5 px-3 text-center text-xs text-slate-400">{idx + 1}</td>
-                          <td className="py-2.5 px-3 font-medium text-slate-900 sticky left-0 bg-white">
-                            {student.fullName}
-                          </td>
-                          {activeGradeSubject.hasSubgroups && (
-                            <td className="py-2.5 px-3 text-center">
-                              <button
-                                onClick={() => handleToggleStudentSubgroup(student.id)}
-                                className={`px-2 py-0.5 rounded text-xs font-medium transition ${
-                                  student.subgroup === '1'
-                                    ? 'bg-purple-50 text-purple-700 hover:bg-purple-100'
-                                    : 'bg-sky-50 text-sky-700 hover:bg-sky-100'
-                                }`}
-                                title="Нажмите, чтобы переключить подгруппу"
-                              >
-                                {student.subgroup} подгр.
-                              </button>
-                            </td>
-                          )}
-                          {subjectTasks.map(task => {
-                            const val = studentScores[task.id] ?? '';
-                            const num = Number(val);
-                            let inputColor = 'border-slate-200 focus:border-indigo-500';
-                            if (val !== '' && !isNaN(num)) {
-                              const ratio = num / task.maxScore;
-                              if (ratio >= 0.85) inputColor = 'border-emerald-300 bg-emerald-50/40 text-emerald-900 font-semibold';
-                              else if (ratio >= 0.65) inputColor = 'border-sky-300 bg-sky-50/40 text-sky-900';
-                              else if (ratio < 0.5) inputColor = 'border-rose-300 bg-rose-50/40 text-rose-900';
-                            }
-
-                            return (
-                              <td key={task.id} className="py-2 px-2 text-center border-l border-slate-100">
-                                <input
-                                  type="text"
-                                  value={val}
-                                  placeholder="—"
-                                  onChange={(e) => handleGradeChange(student.id, task.id, e.target.value)}
-                                  className={`w-16 text-center rounded-lg border py-1.5 text-sm outline-none transition ${inputColor}`}
-                                />
-                              </td>
-                            );
-                          })}
-                          <td className="py-2.5 px-3 text-center border-l border-slate-100 bg-indigo-50/20 font-bold text-indigo-700">
-                            {avgScore}
-                          </td>
-                          <td className="py-2.5 px-2 text-right">
+                    return (
+                      <tr key={st.id} className="hover:bg-slate-50">
+                        <td className="py-2 px-3 text-slate-400 text-xs">{idx + 1}</td>
+                        <td className="py-2 px-3 font-medium">{st.full_name}</td>
+                        {activeGradeSubject?.has_subgroups && (
+                          <td className="py-2 px-3 text-center">
                             <button
-                              onClick={() => handleDeleteStudent(student.id)}
-                              className="text-slate-300 hover:text-rose-600 p-1 transition"
-                              title="Удалить студента"
+                              onClick={() => handleToggleStudentSubgroup(st)}
+                              className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs font-medium"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              {st.subgroup} подгр.
                             </button>
                           </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                        )}
+                        {subjectTasks.map(task => {
+                          const val = stScores[task.id] ?? '';
+                          const isAbsent = val.toLowerCase() === 'н';
+                          return (
+                            <td key={task.id} className="py-1.5 px-2 text-center border-l border-slate-100">
+                              <input
+                                type="text"
+                                value={val}
+                                placeholder="—"
+                                onChange={(e) => handleGradeChange(st.id, task.id, e.target.value)}
+                                className={`w-16 text-center rounded border py-1 text-sm outline-none ${
+                                  isAbsent ? 'bg-amber-50 border-amber-300 text-amber-800 font-bold' : 'border-slate-200'
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
+                        <td className="py-2 px-3 text-center border-l border-slate-100 font-bold text-indigo-700 bg-indigo-50/20">
+                          {avg}
+                        </td>
+                        <td className="py-2 px-2">
+                          <button onClick={() => handleDeleteStudent(st.id)} className="text-slate-300 hover:text-rose-600">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         </main>
       )}
 
-      {/* =====================================================================
-          МОДАЛЬНОЕ ОКНО: ДОБАВЛЕНИЕ ДИСЦИПЛИНЫ
-      ====================================================================== */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
-            <h3 className="text-lg font-bold mb-4">Новая дисциплина из РУП</h3>
-            <form onSubmit={handleAddSubject} className="space-y-4">
+            <h3 className="text-lg font-bold mb-3">Новая дисциплина из РУП</h3>
+            
+            <label className="flex items-center justify-center gap-2 p-3 mb-4 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/50 text-indigo-700 text-xs font-medium cursor-pointer hover:bg-indigo-50 transition">
+              <FileUp className="w-4 h-4" />
+              Загрузить файл РУП (.docx) для автозаполнения
+              <input type="file" accept=".docx" onChange={handleDocxUpload} className="hidden" />
+            </label>
+
+            <form onSubmit={handleAddSubject} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Название предмета</label>
                 <input
                   type="text"
                   required
-                  placeholder="Например: Бағдарламалық жасақтама"
                   value={newSubj.name}
                   onChange={(e) => setNewSubj({ ...newSubj, name: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Курс / Семестр</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Курс</label>
                   <input
                     type="text"
-                    placeholder="3 курс"
                     value={newSubj.course}
                     onChange={(e) => setNewSubj({ ...newSubj, course: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Группа</label>
                   <input
                     type="text"
+                    required
                     placeholder="ПО-32"
-                    value={newSubj.group}
-                    onChange={(e) => setNewSubj({ ...newSubj, group: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    value={newSubj.group_name}
+                    onChange={(e) => setNewSubj({ ...newSubj, group_name: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
               </div>
-
-              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 pt-1">
                 <input
                   type="checkbox"
-                  checked={newSubj.hasSubgroups}
-                  onChange={(e) => setNewSubj({ ...newSubj, hasSubgroups: e.target.checked })}
-                  className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500"
+                  checked={newSubj.has_subgroups}
+                  onChange={(e) => setNewSubj({ ...newSubj, has_subgroups: e.target.checked })}
                 />
-                <div className="text-xs">
-                  <div className="font-semibold text-slate-800">Делить лабораторные на 2 подгруппы</div>
-                  <div className="text-slate-500 mt-0.5">
-                    Остаток лабораторных и список студентов будут разделены на 1-ю и 2-ю подгруппы.
-                  </div>
-                </div>
+                Делить лабораторные на 2 подгруппы
               </label>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Всего лекций (пар)</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Лекций (пар)</label>
                   <input
                     type="number"
-                    min="0"
-                    required
-                    value={newSubj.totalLectures}
-                    onChange={(e) => setNewSubj({ ...newSubj, totalLectures: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    value={newSubj.total_lectures}
+                    onChange={(e) => setNewSubj({ ...newSubj, total_lectures: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    {newSubj.hasSubgroups ? 'Лаб. на 1 подгруппу (пар)' : 'Всего лаб/практ (пар)'}
-                  </label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Лаб. на 1 подгр. (пар)</label>
                   <input
                     type="number"
-                    min="0"
-                    required
-                    value={newSubj.totalLabs}
-                    onChange={(e) => setNewSubj({ ...newSubj, totalLabs: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    value={newSubj.total_labs}
+                    onChange={(e) => setNewSubj({ ...newSubj, total_labs: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
               </div>
-
               <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg"
-                >
+                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-sm text-slate-600">
                   Отмена
                 </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg"
-                >
-                  Сохранить предмет
+                <button type="submit" className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg">
+                  Сохранить
                 </button>
               </div>
             </form>
@@ -1316,57 +1080,38 @@ function TeacherDashboard({ user, onLogout }) {
         </div>
       )}
 
-      {/* =====================================================================
-          МОДАЛЬНОЕ ОКНО: ДОБАВЛЕНИЕ СПИСКА СТУДЕНТОВ
-      ====================================================================== */}
       {isStudentModalOpen && activeGradeSubject && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
-            <h3 className="text-lg font-bold mb-1">Добавить студентов</h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Группа: <b>{activeGradeSubject.group}</b>. Вставьте список ФИО (каждый студент с новой строки — можно скопировать прямо из SmartNation или Excel).
-            </p>
-
-            <form onSubmit={handleAddBulkStudents} className="space-y-4">
-              {activeGradeSubject.hasSubgroups && (
+            <h3 className="text-lg font-bold mb-2">Добавить студентов в {activeGradeSubject.group_name}</h3>
+            <form onSubmit={handleAddBulkStudents} className="space-y-3">
+              {activeGradeSubject.has_subgroups && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">В какую подгруппу добавить?</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Подгруппа</label>
                   <select
                     value={newStudentSubgroup}
                     onChange={(e) => setNewStudentSubgroup(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="1">1-я подгруппа</option>
                     <option value="2">2-я подгруппа</option>
                   </select>
                 </div>
               )}
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Список ФИО (по одному на строку)</label>
-                <textarea
-                  rows="7"
-                  required
-                  placeholder={"Ахметов Данияр\nИванова Алина\nСериков Арман"}
-                  value={bulkStudentsText}
-                  onChange={(e) => setBulkStudentsText(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 p-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsStudentModalOpen(false)}
-                  className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg"
-                >
+              <textarea
+                rows="6"
+                required
+                placeholder="Вставьте список ФИО (каждый с новой строки)"
+                value={bulkStudentsText}
+                onChange={(e) => setBulkStudentsText(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 p-3 text-sm"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setIsStudentModalOpen(false)} className="px-4 py-2 text-sm text-slate-600">
                   Отмена
                 </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-sm bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg"
-                >
-                  Добавить в список
+                <button type="submit" className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg">
+                  Добавить
                 </button>
               </div>
             </form>
